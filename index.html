@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Pro Dash: Fixed Edition</title>
+    <style>
+        body {
+            display: flex; flex-direction: column; align-items: center;
+            margin: 0; background-color: #111; font-family: 'Segoe UI', sans-serif;
+            color: white; touch-action: manipulation; overflow: hidden;
+        }
+        #progressContainer {
+            width: 95vw; max-width: 800px; height: 24px;
+            background: #222; border-radius: 12px; margin-top: 10px; 
+            border: 2px solid #444; position: relative; overflow: hidden;
+        }
+        #progressBar { width: 0%; height: 100%; background: #f1c40f; transition: width 0.3s; }
+        #rankText {
+            position: absolute; width: 100%; text-align: center;
+            font-size: 14px; font-weight: bold; line-height: 24px; color: white; text-shadow: 1px 1px 2px black;
+        }
+        canvas {
+            margin-top: 10px; border: 3px solid #444; border-radius: 8px;
+            width: 95vw; max-width: 800px; touch-action: none;
+        }
+        .ui-panel {
+            background: #222; padding: 15px; border-radius: 10px;
+            display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+            gap: 10px; width: 90vw; max-width: 770px; margin-top: 10px; border: 1px solid #333;
+        }
+        .stat-box { text-align: center; padding: 5px; }
+        label { display: block; font-size: 12px; margin-bottom: 5px; color: #aaa; }
+        button { 
+            padding: 12px; border: none; border-radius: 5px; cursor: pointer;
+            font-weight: bold; background: #27ae60; color: white; width: 100%;
+        }
+        input[type="color"] { height: 40px; border: none; background: none; cursor: pointer; }
+    </style>
+</head>
+<body>
+
+<div style="margin-top: 10px; font-size: 18px; font-weight: bold;">🏆 ALL-TIME BEST: <span id="bestScore" style="color:#f1c40f">0</span></div>
+
+<div id="progressContainer">
+    <div id="progressBar"></div>
+    <div id="rankText">RANK: BRONZE</div>
+</div>
+
+<canvas id="gameCanvas" width="800" height="400"></canvas>
+
+<div class="ui-panel">
+    <div class="stat-box">
+        <label>CUBE COLOR</label>
+        <input type="color" id="pColor" value="#00ff00">
+    </div>
+    <div class="stat-box">
+        <label>SKY COLOR</label>
+        <input type="color" id="bgColor" value="#000033">
+    </div>
+    <div class="stat-box">
+        <label>GRAVITY</label>
+        <input type="range" id="gravity" min="0.6" max="1.4" value="0.9" step="0.1">
+    </div>
+    <div class="stat-box">
+        <button onclick="copyScore()">SHARE SCORE</button>
+    </div>
+</div>
+
+<script>
+    const canvas = document.getElementById("gameCanvas");
+    const ctx = canvas.getContext("2d");
+    const pColorInput = document.getElementById("pColor");
+    const bgColorInput = document.getElementById("bgColor");
+    const gravInput = document.getElementById("gravity");
+    const bestDisplay = document.getElementById("bestScore");
+    const progressBar = document.getElementById("progressBar");
+    const rankText = document.getElementById("rankText");
+
+    let score = 0;
+    let frames = 0;
+    let best = localStorage.getItem("dashBest") || 0;
+    bestDisplay.innerText = best;
+    let gameOver = false;
+    let gameSpeed = 6;
+    let obstacles = [];
+    let nextSpawn = 0;
+    let trail = []; // For the cool neon effect
+
+    const groundY = canvas.height - 50;
+
+    const ranks = [
+        { name: "BRONZE", limit: 10, color: "#cd7f32" },
+        { name: "SILVER", limit: 30, color: "#c0c0c0" },
+        { name: "GOLD", limit: 60, color: "#ffd700" },
+        { name: "DIAMOND", limit: 120, color: "#b9f2ff" },
+        { name: "LEGEND", limit: Infinity, color: "#ff00ff" }
+    ];
+
+    const player = {
+        x: 80, y: groundY - 40, size: 40, dy: 0, grounded: true,
+        jump: function() {
+            if (this.grounded) { this.dy = -15; this.grounded = false; }
+        },
+        update: function() {
+            this.dy += parseFloat(gravInput.value);
+            this.y += this.dy;
+            if (this.y + this.size >= groundY) {
+                this.y = groundY - this.size;
+                this.dy = 0;
+                this.grounded = true;
+            }
+            // Add to trail
+            trail.push({x: this.x, y: this.y});
+            if (trail.length > 10) trail.shift();
+        },
+        draw: function() {
+            // Draw Trail
+            ctx.strokeStyle = pColorInput.value;
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            trail.forEach((t, i) => {
+                ctx.globalAlpha = i / 10;
+                ctx.strokeRect(t.x, t.y, this.size, this.size);
+            });
+            ctx.globalAlpha = 1;
+
+            // Draw Cube
+            ctx.fillStyle = pColorInput.value;
+            ctx.fillRect(this.x, this.y, this.size, this.size);
+            ctx.strokeStyle = "white";
+            ctx.lineWidth = 3;
+            ctx.strokeRect(this.x, this.y, this.size, this.size);
+            
+            // Draw Eyes
+            ctx.fillStyle = "black";
+            ctx.fillRect(this.x + 25, this.y + 8, 6, 6);
+            ctx.fillRect(this.x + 10, this.y + 8, 6, 6);
+        }
+    };
+
+    function updateRank() {
+        let currentRank = ranks[0];
+        let prevLimit = 0;
+        for (let i = 0; i < ranks.length; i++) {
+            if (score < ranks[i].limit) {
+                currentRank = ranks[i];
+                prevLimit = i === 0 ? 0 : ranks[i-1].limit;
+                break;
+            }
+        }
+        rankText.innerText = `RANK: ${currentRank.name}`;
+        progressBar.style.background = currentRank.color;
+        let progress = ((score - prevLimit) / (currentRank.limit - prevLimit)) * 100;
+        progressBar.style.width = Math.min(progress, 100) + "%";
+    }
+
+    function spawnObstacle() {
+        const types = ['single', 'double', 'tall'];
+        const type = types[Math.floor(Math.random() * types.length)];
+        let obs = { x: canvas.width, type: type, w: 40, h: 40 };
+        if (type === 'double') obs.w = 80;
+        if (type === 'tall') obs.h = 75;
+        obstacles.push(obs);
+        nextSpawn = frames + 40 + Math.random() * 60 - (score * 0.5);
+    }
+
+    function gameLoop() {
+        // 1. CLEAR AND DRAW BACKGROUND
+        ctx.fillStyle = bgColorInput.value;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        if (gameOver) {
+            ctx.fillStyle = "rgba(0,0,0,0.8)";
+            ctx.fillRect(0,0,canvas.width,canvas.height);
+            ctx.fillStyle = "white"; ctx.textAlign = "center"; ctx.font = "bold 40px Arial";
+            ctx.fillText("GAME OVER", canvas.width/2, 180);
+            ctx.font = "20px Arial";
+            ctx.fillText("Score: " + score + " | Tap to Restart", canvas.width/2, 230);
+            return;
+        }
+
+        // 2. DRAW GROUND
+        ctx.fillStyle = "#111";
+        ctx.fillRect(0, groundY, canvas.width, 50);
+        ctx.strokeStyle = "white";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(-5, groundY, canvas.width+10, 2);
+
+        // 3. HANDLE OBSTACLES
+        if (frames >= nextSpawn) spawnObstacle();
+        for (let i = obstacles.length - 1; i >= 0; i--) {
+            let o = obstacles[i];
+            o.x -= gameSpeed;
+            ctx.fillStyle = "#ff0044";
+            ctx.beginPath();
+            if(o.type === 'tall') ctx.rect(o.x, groundY - o.h, o.w, o.h);
+            else {
+                for(let j=0; j < (o.w/40); j++) {
+                    ctx.moveTo(o.x + (j*40), groundY);
+                    ctx.lineTo(o.x + 20 + (j*40), groundY - 40);
+                    ctx.lineTo(o.x + 40 + (j*40), groundY);
+                }
+            }
+            ctx.fill();
+
+            // Collision Check
+            if (player.x < o.x + o.w - 5 && player.x + player.size > o.x + 5 && 
+                player.y + player.size > groundY - o.h + 5) {
+                gameOver = true;
+                if (score > best) {
+                    best = score;
+                    localStorage.setItem("dashBest", best);
+                    bestDisplay.innerText = best;
+                }
+            }
+            if (o.x + o.w < 0) { obstacles.splice(i, 1); score++; gameSpeed += 0.1; updateRank(); }
+        }
+
+        // 4. DRAW PLAYER & SCORE
+        player.update();
+        player.draw();
+        ctx.fillStyle = "white"; ctx.textAlign = "left"; ctx.font = "bold 24px Arial";
+        ctx.fillText("Score: " + score, 20, 40);
+
+        frames++;
+        requestAnimationFrame(gameLoop);
+    }
+
+    function resetGame() {
+        score = 0; gameSpeed = 6; obstacles = []; frames = 0; nextSpawn = 0; trail = [];
+        gameOver = false; updateRank(); gameLoop();
+    }
+
+    function copyScore() {
+        navigator.clipboard.writeText(`I'm a ${rankText.innerText} on Pro Dash with a score of ${score}! Beat me!`);
+        alert("Copied! Send it to your friends.");
+    }
+
+    window.addEventListener("keydown", (e) => { if(e.code === "Space") { e.preventDefault(); gameOver ? resetGame() : player.jump(); }});
+    canvas.addEventListener("pointerdown", (e) => { e.preventDefault(); gameOver ? resetGame() : player.jump(); });
+
+    updateRank();
+    gameLoop();
+</script>
+</body>
+</html>
